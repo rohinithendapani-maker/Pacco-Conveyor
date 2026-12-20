@@ -118,9 +118,7 @@ function Header() {
             </div>
           </div>
 
-          <Link to="/robot-solutions" onClick={closeAll}>
-            Robot Solutions
-          </Link>
+          
 
           <Link to="/gallery" onClick={closeAll}>Gallery</Link>
 <Link to="/schemes" onClick={closeAll}>Schemes</Link>

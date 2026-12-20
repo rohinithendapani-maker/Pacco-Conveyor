@@ -1,9 +1,11 @@
-import { useState } from 'react'
+
+import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import Header from '../components/Header'
+import API from '../api/api'
 import './Gallery.css'
 
-const galleryItems = [
+const defaultGalleryItems = [
   {
     type: 'video',
     title: 'Belt & Roller Conveyor Line',
@@ -32,55 +34,13 @@ const galleryItems = [
     src: '/videos/video4.mp4',
     desc: 'End-to-end automated movement built by Conveyor Automation – PACCO.'
   },
-  {
+  ...Array.from({ length: 7 }, (_, index) => ({
     type: 'video',
     title: 'Heavy-Duty Material Handling',
     category: 'Conveyor Systems',
-    src: '/videos/video5.mp4',
+    src: `/videos/video${index + 5}.mp4`,
     desc: 'Custom conveyor system operating under industrial load conditions.'
-  },
-  {
-    type: 'video',
-    title: 'Heavy-Duty Material Handling',
-    category: 'Conveyor Systems',
-    src: '/videos/video6.mp4',
-    desc: 'Custom conveyor system operating under industrial load conditions.'
-  },
-  {
-    type: 'video',
-    title: 'Heavy-Duty Material Handling',
-    category: 'Conveyor Systems',
-    src: '/videos/video7.mp4',
-    desc: 'Custom conveyor system operating under industrial load conditions.'
-  },
-  {
-    type: 'video',
-    title: 'Heavy-Duty Material Handling',
-    category: 'Conveyor Systems',
-    src: '/videos/video8.mp4',
-    desc: 'Custom conveyor system operating under industrial load conditions.'
-  },
-  {
-    type: 'video',
-    title: 'Heavy-Duty Material Handling',
-    category: 'Conveyor Systems',
-    src: '/videos/video9.mp4',
-    desc: 'Custom conveyor system operating under industrial load conditions.'
-  },
-  {
-    type: 'video',
-    title: 'Heavy-Duty Material Handling',
-    category: 'Conveyor Systems',
-    src: '/videos/video10.mp4',
-    desc: 'Custom conveyor system operating under industrial load conditions.'
-  },
-  {
-    type: 'video',
-    title: 'Heavy-Duty Material Handling',
-    category: 'Conveyor Systems',
-    src: '/videos/video11.mp4',
-    desc: 'Custom conveyor system operating under industrial load conditions.'
-  },
+  })),
   {
     type: 'image',
     title: 'Expandable Conveyor System',
@@ -102,13 +62,52 @@ const galleryItems = [
     src: '/images/stacker-conveyor.png',
     desc: '360-degree radial stacking conveyor for bulk material handling.'
   }
-  
 ]
+
+const getYouTubeEmbedUrl = (url) => {
+  if (!url) return null
+
+  const match = url.match(
+    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+  )
+
+  return match ? `https://www.youtube.com/embed/${match[1]}` : null
+}
 
 function Gallery() {
   const [filter, setFilter] = useState('all')
+  const [adminItems, setAdminItems] = useState([])
 
-  const filteredItems = galleryItems.filter((item) => {
+  useEffect(() => {
+    const fetchGallery = async () => {
+      try {
+        const response = await API.get('gallery/')
+        const items = response.data.map((item) => ({
+          id: item.id,
+          type: 'image',
+          title: item.title,
+          category: 'Machines',
+          src: item.image?.startsWith('http')
+            ? item.image
+            : `http://127.0.0.1:8000${item.image}`,
+          desc: item.description || ''
+        }))
+
+        setAdminItems(items)
+      } catch (error) {
+        console.error('Gallery loading error:', error)
+      }
+    }
+
+    fetchGallery()
+  }, [])
+
+  const allItems = [...defaultGalleryItems, ...adminItems]
+
+  const videoCount = allItems.filter((item) => item.type === 'video').length
+  const imageCount = allItems.filter((item) => item.type === 'image').length
+
+  const filteredItems = allItems.filter((item) => {
     if (filter === 'all') return true
     return item.type === filter
   })
@@ -128,7 +127,9 @@ function Gallery() {
             <div className="gallery-breadcrumb">
               <Link to="/">Home</Link> / <span>Gallery</span>
             </div>
+
             <h1>Project &amp; Machinery Gallery</h1>
+
             <p>
               Watch our conveyor systems and automated lines in live operation at our
               Coimbatore facility and client plants.
@@ -137,49 +138,66 @@ function Gallery() {
         </section>
 
         <section className="gallery-main">
-          {/* Filter Tabs */}
           <div className="gallery-tabs">
             <button
               className={filter === 'all' ? 'active' : ''}
               onClick={() => setFilter('all')}
             >
-              All ({galleryItems.length})
+              All ({allItems.length})
             </button>
+
             <button
               className={filter === 'video' ? 'active' : ''}
               onClick={() => setFilter('video')}
             >
-              Working Videos (4)
+              Working Videos ({videoCount})
             </button>
+
             <button
               className={filter === 'image' ? 'active' : ''}
               onClick={() => setFilter('image')}
             >
-              Machine Photos (3)
+              Machine Photos ({imageCount})
             </button>
           </div>
 
-          {/* Media Grid */}
           <div className="gallery-grid">
-            {filteredItems.map((item, idx) => (
-              <div className="gallery-card" key={idx}>
-                <div className="gallery-media">
-                  {item.type === 'video' ? (
-                    <video src={item.src} controls muted loop playsInline />
-                  ) : (
-                    <img src={item.src} alt={item.title} />
-                  )}
-                  <span className="media-badge">
-                    {item.type === 'video' ? '▶ VIDEO' : '📷 PHOTO'}
-                  </span>
+            {filteredItems.map((item, idx) => {
+              const ytEmbed =
+                item.type === 'video' ? getYouTubeEmbedUrl(item.src) : null
+
+              return (
+                <div className="gallery-card" key={item.id || idx}>
+                  <div className="gallery-media">
+                    {item.type === 'video' ? (
+                      ytEmbed ? (
+                        <iframe
+                          src={ytEmbed}
+                          title={item.title}
+                          style={{ width: '100%', height: '100%', border: 'none' }}
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                        />
+                      ) : (
+                        <video src={item.src} controls muted loop playsInline />
+                      )
+                    ) : (
+                      <img src={item.src} alt={item.title} />
+                    )}
+
+                    <span className="media-badge">
+                      {item.type === 'video' ? '▶ VIDEO' : '📷 PHOTO'}
+                    </span>
+                  </div>
+
+                  <div className="gallery-card-body">
+                    <span className="gallery-cat">{item.category}</span>
+                    <h3>{item.title}</h3>
+                    <p>{item.desc}</p>
+                  </div>
                 </div>
-                <div className="gallery-card-body">
-                  <span className="gallery-cat">{item.category}</span>
-                  <h3>{item.title}</h3>
-                  <p>{item.desc}</p>
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </section>
       </main>

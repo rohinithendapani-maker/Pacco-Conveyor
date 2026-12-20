@@ -1,795 +1,962 @@
 
-import { useState, useEffect } from 'react'
-import {
-  collection,
-  query,
-  orderBy,
-  onSnapshot,
-  addDoc,
-  deleteDoc,
-  doc,
-  updateDoc,
-  serverTimestamp
-} from 'firebase/firestore'
+import { useEffect, useState } from 'react'
+import API from '../api/api'
+import './Admin.css'
 
-import {
-  signInWithEmailAndPassword,
-  onAuthStateChanged,
-  signOut
-} from 'firebase/auth'
+const emptyProduct = {
+  name: '',
+  slug: '',
+  short_desc: '',
+  overview: '',
+  features: '[]',
+  specs: '{}',
+  image: null,
+  is_active: true,
+}
 
-import {
-  ref,
-  uploadBytes,
-  getDownloadURL
-} from 'firebase/storage'
+const emptyGallery = {
+  title: '',
+  description: '',
+  image: null,
+}
 
-import { db, auth, storage } from '../firebase'
-import Header from '../components/Header'
+const getImageUrl = (image) => {
+  if (!image) return ''
+  if (image.startsWith('http')) return image
+  return `http://127.0.0.1:8000${image}`
+}
 
 function Admin() {
-  const [user, setUser] = useState(null)
-  const [authLoading, setAuthLoading] = useState(true)
-
-  const [email, setEmail] = useState('')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
-  const [loginError, setLoginError] = useState('')
+  const [token, setToken] = useState(
+    sessionStorage.getItem('adminToken') || ''
+  )
 
-  const [activeTab, setActiveTab] = useState('enquiries')
-  const [enquiries, setEnquiries] = useState([])
+  const [activeTab, setActiveTab] = useState('Dashboard')
+
   const [products, setProducts] = useState([])
+  const [gallery, setGallery] = useState([])
+  const [enquiries, setEnquiries] = useState([])
 
-  const [prodName, setProdName] = useState('')
-  const [prodCategory, setProdCategory] = useState('Conveyor Systems')
-  const [prodDesc, setProdDesc] = useState('')
-  const [prodImageUrl, setProdImageUrl] = useState('')
-  const [prodImageFile, setProdImageFile] = useState(null)
-  const [savingProduct, setSavingProduct] = useState(false)
+  // Enquiry source filter
+  const [enquiryFilter, setEnquiryFilter] = useState('All')
 
-  // Check Admin Login
-  useEffect(() => {
-    const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser)
-      setAuthLoading(false)
-    })
+  const [showProductForm, setShowProductForm] = useState(false)
+  const [editingProductId, setEditingProductId] = useState(null)
+  const [productForm, setProductForm] = useState(emptyProduct)
 
-    return () => unsubAuth()
-  }, [])
+  const [showGalleryForm, setShowGalleryForm] = useState(false)
+  const [galleryForm, setGalleryForm] = useState(emptyGallery)
 
-  // Fetch Enquiries and Products
-  useEffect(() => {
-    if (!user) return
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
+  const [loading, setLoading] = useState(false)
 
-    const qEnq = query(
-      collection(db, 'enquiries'),
-      orderBy('createdAt', 'desc')
-    )
+  const authConfig = {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  }
 
-    const unsubEnq = onSnapshot(qEnq, (snapshot) => {
-      setEnquiries(
-        snapshot.docs.map((d) => ({
-          id: d.id,
-          ...d.data()
-        }))
-      )
-    })
-
-    const qProd = query(
-      collection(db, 'products'),
-      orderBy('createdAt', 'desc')
-    )
-
-    const unsubProd = onSnapshot(qProd, (snapshot) => {
-      setProducts(
-        snapshot.docs.map((d) => ({
-          id: d.id,
-          ...d.data()
-        }))
-      )
-    })
-
-    return () => {
-      unsubEnq()
-      unsubProd()
+  // Filter enquiries according to source
+  const filteredEnquiries = enquiries.filter((item) => {
+    if (enquiryFilter === 'Website Popup') {
+      return item.customer_type === 'Website Popup'
     }
-  }, [user])
 
-  // Admin Login
+    if (enquiryFilter === 'Contact Form') {
+      return item.customer_type !== 'Website Popup'
+    }
+
+    return true
+  })
+
+  // Login
   const handleLogin = async (e) => {
     e.preventDefault()
-    setLoginError('')
+    setError('')
+    setLoading(true)
 
     try {
-      await signInWithEmailAndPassword(auth, email, password)
-    } catch (err) {
-      setLoginError('Invalid admin email or password.')
-    }
-  }
-
-  // Admin Logout
-  const handleLogout = async () => {
-    await signOut(auth)
-  }
-
-  // Update Enquiry Status
-  const updateStatus = async (id, newStatus) => {
-    await updateDoc(doc(db, 'enquiries', id), {
-      status: newStatus
-    })
-  }
-
-  // Delete Enquiry
-  const handleDeleteEnquiry = async (id) => {
-    if (window.confirm('Delete this enquiry?')) {
-      await deleteDoc(doc(db, 'enquiries', id))
-    }
-  }
-
-  // WhatsApp Reply Link
-  const getWhatsAppLink = (item) => {
-    const cleanPhone = (item.phone || '').replace(/[^0-9]/g, '')
-
-    const phoneWithCode =
-      cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone
-
-    const text = encodeURIComponent(
-      `Hello ${item.name}, thank you for contacting Conveyor Automation – A Unit of PACCO regarding your enquiry for *${item.product}*. Our engineering team would like to discuss your requirements.`
-    )
-
-    return `https://wa.me/${phoneWithCode}?text=${text}`
-  }
-
-  // Email Reply Link
-  const getMailLink = (item) => {
-    const subject = encodeURIComponent(
-      `Quotation / Enquiry Response: ${item.product} – PACCO Automation`
-    )
-
-    const body = encodeURIComponent(
-      `Dear ${item.name},
-
-Thank you for reaching out to Conveyor Automation – A Unit of PACCO regarding ${item.product}.
-
-We have reviewed your details:
-"${item.message}"
-
-Please let us know a convenient time to discuss specifications and share our quotation.
-
-Best Regards,
-Conveyor Automation – A Unit of PACCO
-Coimbatore | Chennai
-+91 98433 13306`
-    )
-
-    return `mailto:${item.email}?subject=${subject}&body=${body}`
-  }
-
-  // Add New Product
-  const handleAddProduct = async (e) => {
-    e.preventDefault()
-    setSavingProduct(true)
-
-    try {
-      let finalImageUrl = prodImageUrl.trim()
-
-      if (prodImageFile) {
-        const storageRef = ref(
-          storage,
-          `products/${Date.now()}_${prodImageFile.name}`
-        )
-
-        await uploadBytes(storageRef, prodImageFile)
-        finalImageUrl = await getDownloadURL(storageRef)
-      }
-
-      const generatedSlug = prodName
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/(^-|-$)/g, '')
-
-      await addDoc(collection(db, 'products'), {
-        name: prodName.trim(),
-        slug: generatedSlug,
-        category: prodCategory,
-        description: prodDesc.trim(),
-        image: finalImageUrl || '/images/beltconveyor.jpg',
-        isActive: true,
-        createdAt: serverTimestamp()
+      const response = await API.post('token/', {
+        username,
+        password,
       })
 
-      setProdName('')
-      setProdDesc('')
-      setProdImageUrl('')
-      setProdImageFile(null)
+      sessionStorage.setItem('adminToken', response.data.access)
+      sessionStorage.setItem('adminRefresh', response.data.refresh)
 
-      alert('New product added successfully!')
-    } catch (err) {
-      alert('Error adding product: ' + err.message)
+      setToken(response.data.access)
+      setPassword('')
+    } catch {
+      setError('Invalid username or password.')
     } finally {
-      setSavingProduct(false)
+      setLoading(false)
     }
   }
 
-  // Show / Hide Product
-  const toggleProductActive = async (item) => {
-    await updateDoc(doc(db, 'products', item.id), {
-      isActive: !item.isActive
+  // Logout
+  const handleLogout = () => {
+    sessionStorage.removeItem('adminToken')
+    sessionStorage.removeItem('adminRefresh')
+
+    setToken('')
+    setUsername('')
+    setPassword('')
+    setActiveTab('Dashboard')
+
+    setProducts([])
+    setGallery([])
+    setEnquiries([])
+
+    setEnquiryFilter('All')
+    setError('')
+    setSuccess('')
+  }
+
+  // Fetch data
+  useEffect(() => {
+    if (!token) return
+
+    const fetchData = async () => {
+      setLoading(true)
+      setError('')
+
+      try {
+        if (activeTab === 'Dashboard') {
+          const [productRes, galleryRes, enquiryRes] = await Promise.all([
+            API.get('products/', authConfig),
+            API.get('gallery/', authConfig),
+            API.get('enquiries/list/', authConfig),
+          ])
+
+          setProducts(productRes.data)
+          setGallery(galleryRes.data)
+          setEnquiries(enquiryRes.data)
+        }
+
+        if (activeTab === 'Products') {
+          const response = await API.get('products/', authConfig)
+          setProducts(response.data)
+        }
+
+        if (activeTab === 'Gallery') {
+          const response = await API.get('gallery/', authConfig)
+          setGallery(response.data)
+        }
+
+        if (activeTab === 'Enquiries') {
+          const response = await API.get('enquiries/list/', authConfig)
+          setEnquiries(response.data)
+        }
+      } catch (err) {
+        setError(
+          err.response?.status === 401
+            ? 'Session expired. Please login again.'
+            : 'Unable to load data. Please try again.'
+        )
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    fetchData()
+  }, [token, activeTab])
+
+  // Product form reset
+  const resetProductForm = () => {
+    setProductForm(emptyProduct)
+    setEditingProductId(null)
+    setShowProductForm(false)
+  }
+
+  // Add or update product
+  const handleProductSubmit = async (e) => {
+    e.preventDefault()
+    setError('')
+    setSuccess('')
+
+    let features
+    let specs
+
+    try {
+      features = JSON.parse(productForm.features)
+      specs = JSON.parse(productForm.specs)
+
+      if (!Array.isArray(features)) {
+        throw new Error('Features must be a JSON array.')
+      }
+
+      if (
+        specs === null ||
+        Array.isArray(specs) ||
+        typeof specs !== 'object'
+      ) {
+        throw new Error('Specifications must be a JSON object.')
+      }
+    } catch (err) {
+      setError(`Invalid Features or Specifications JSON: ${err.message}`)
+      return
+    }
+
+    const productData = {
+      name: productForm.name,
+      slug: productForm.slug,
+      short_desc: productForm.short_desc,
+      overview: productForm.overview,
+      features,
+      specs,
+      is_active: productForm.is_active,
+    }
+
+    setLoading(true)
+
+    try {
+      if (productForm.image) {
+        const formData = new FormData()
+
+        Object.entries(productData).forEach(([key, value]) => {
+          formData.append(
+            key,
+            typeof value === 'object' ? JSON.stringify(value) : value
+          )
+        })
+
+        formData.append('image', productForm.image)
+
+        if (editingProductId) {
+          await API.patch(
+            `products/${editingProductId}/`,
+            formData,
+            authConfig
+          )
+        } else {
+          await API.post('products/', formData, authConfig)
+        }
+      } else {
+        if (editingProductId) {
+          await API.patch(
+            `products/${editingProductId}/`,
+            productData,
+            authConfig
+          )
+        } else {
+          await API.post('products/', productData, authConfig)
+        }
+      }
+
+      const updated = await API.get('products/', authConfig)
+      setProducts(updated.data)
+
+      setSuccess(
+        editingProductId
+          ? 'Product updated successfully.'
+          : 'Product added successfully.'
+      )
+
+      resetProductForm()
+    } catch (err) {
+      setError(
+        err.response?.data
+          ? JSON.stringify(err.response.data)
+          : 'Unable to save product.'
+      )
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // Edit product
+  const handleEditProduct = (product) => {
+    setEditingProductId(product.id)
+
+    setProductForm({
+      name: product.name || '',
+      slug: product.slug || '',
+      short_desc: product.short_desc || '',
+      overview: product.overview || '',
+      features: JSON.stringify(product.features || [], null, 2),
+      specs: JSON.stringify(product.specs || {}, null, 2),
+      image: null,
+      is_active: product.is_active,
     })
+
+    setShowProductForm(true)
+    setError('')
+    setSuccess('')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  // Delete Product
+  // Delete product
   const handleDeleteProduct = async (id) => {
-    if (window.confirm('Delete this product?')) {
-      await deleteDoc(doc(db, 'products', id))
+    if (!window.confirm('Are you sure you want to delete this product?')) {
+      return
+    }
+
+    setError('')
+    setSuccess('')
+
+    try {
+      await API.delete(`products/${id}/`, authConfig)
+
+      setProducts((prev) => prev.filter((item) => item.id !== id))
+      setSuccess('Product deleted successfully.')
+    } catch {
+      setError('Unable to delete product.')
     }
   }
 
-  // Loading Screen
-  if (authLoading) {
-    return (
-      <>
-        <Header />
+  // Add gallery image
+  const handleGallerySubmit = async (e) => {
+    e.preventDefault()
+    setError('')
+    setSuccess('')
 
-        <main
-          style={{
-            padding: '80px 20px',
-            textAlign: 'center'
-          }}
-        >
-          Loading admin session...
-        </main>
-      </>
-    )
+    if (!galleryForm.image) {
+      setError('Please select a gallery image.')
+      return
+    }
+
+    const formData = new FormData()
+    formData.append('title', galleryForm.title)
+    formData.append('description', galleryForm.description)
+    formData.append('image', galleryForm.image)
+    formData.append('is_active', 'true')
+
+    setLoading(true)
+
+    try {
+      await API.post('gallery/', formData, authConfig)
+
+      const response = await API.get('gallery/', authConfig)
+      setGallery(response.data)
+
+      setGalleryForm(emptyGallery)
+      setShowGalleryForm(false)
+      setSuccess('Gallery image uploaded successfully.')
+    } catch (err) {
+      setError(
+        err.response?.data
+          ? JSON.stringify(err.response.data)
+          : 'Unable to upload gallery image.'
+      )
+    } finally {
+      setLoading(false)
+    }
   }
 
-  return (
-    <>
-      <Header />
+  // Delete gallery image
+  const handleDeleteGallery = async (id) => {
+    if (!window.confirm('Are you sure you want to delete this image?')) {
+      return
+    }
 
-      <main
-        style={{
-          maxWidth: '1100px',
-          margin: '50px auto',
-          padding: '0 6%',
-          minHeight: '60vh'
-        }}
-      >
-        {!user ? (
-          // Admin Login Form
-          <form
-            onSubmit={handleLogin}
-            style={{
-              maxWidth: '400px',
-              margin: '60px auto',
-              background: '#fff',
-              padding: '35px',
-              borderRadius: '8px',
-              border: '1px solid #dfd9ce'
-            }}
-          >
-            <h2 style={{ marginBottom: '16px' }}>
-              PACCO Admin Login
-            </h2>
+    try {
+      await API.delete(`gallery/${id}/`, authConfig)
 
-            {loginError && (
-              <p
-                style={{
-                  color: '#c0392b',
-                  fontSize: '13px',
-                  marginBottom: '12px'
-                }}
-              >
-                {loginError}
-              </p>
-            )}
+      setGallery((prev) => prev.filter((item) => item.id !== id))
+      setSuccess('Gallery image deleted successfully.')
+      setError('')
+    } catch {
+      setError('Unable to delete gallery image.')
+    }
+  }
 
-            <input
-              type="email"
-              placeholder="Admin Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '12px',
-                marginBottom: '12px',
-                borderRadius: '5px',
-                border: '1px solid #ccc'
-              }}
-              required
-            />
+  // Update enquiry status
+  const handleEnquiryStatus = async (id, status) => {
+    setError('')
+    setSuccess('')
 
-            <input
-              type="password"
-              placeholder="Admin Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '12px',
-                marginBottom: '16px',
-                borderRadius: '5px',
-                border: '1px solid #ccc'
-              }}
-              required
-            />
+    try {
+      await API.patch(
+        `enquiries/${id}/`,
+        { status },
+        authConfig
+      )
+
+      setEnquiries((prev) =>
+        prev.map((item) =>
+          item.id === id ? { ...item, status } : item
+        )
+      )
+
+      setSuccess('Enquiry status updated successfully.')
+    } catch {
+      setError('Unable to update enquiry status.')
+    }
+  }
+
+  // Login screen
+  if (!token) {
+    return (
+      <div className="admin-page">
+        <div className="admin-card admin-login">
+          <h2>PACCO Admin Login</h2>
+
+          {error && <p className="admin-error">{error}</p>}
+
+          <form onSubmit={handleLogin}>
+            <div className="admin-form-group">
+              <label>Username</label>
+              <input
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="admin-form-group">
+              <label>Password</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+            </div>
 
             <button
               type="submit"
-              style={{
-                width: '100%',
-                padding: '12px',
-                background: '#b66a32',
-                color: '#fff',
-                border: 'none',
-                borderRadius: '5px',
-                fontWeight: '600',
-                cursor: 'pointer'
-              }}
+              className="admin-primary-btn"
+              disabled={loading}
             >
-              Login to Dashboard
+              {loading ? 'Logging in...' : 'Login'}
             </button>
           </form>
-        ) : (
-          // Admin Dashboard
+        </div>
+      </div>
+    )
+  }
+
+  // Admin dashboard
+  return (
+    <div className="admin-page">
+      <div className="admin-container">
+
+        <div className="admin-header">
           <div>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '12px',
-                marginBottom: '24px',
-                paddingBottom: '16px',
-                borderBottom: '1px solid #dfd9ce'
+            <h1>PACCO Admin Panel</h1>
+            <p>Conveyor Automation Website Management</p>
+          </div>
+
+          <button className="admin-logout-btn" onClick={handleLogout}>
+            Logout
+          </button>
+        </div>
+
+        <div className="admin-tabs">
+          {['Dashboard', 'Products', 'Gallery', 'Enquiries'].map((tab) => (
+            <button
+              key={tab}
+              className={activeTab === tab ? 'active' : ''}
+              onClick={() => {
+                setActiveTab(tab)
+                setError('')
+                setSuccess('')
               }}
             >
-              <div>
-                <h1 style={{ margin: 0 }}>
-                  PACCO Admin Dashboard
-                </h1>
+              {tab}
+            </button>
+          ))}
+        </div>
 
-                <p
-                  style={{
-                    margin: '4px 0 0',
-                    fontSize: '13px',
-                    color: '#666'
-                  }}
-                >
-                  Signed in as {user.email}
-                </p>
+        {error && <p className="admin-error admin-message">{error}</p>}
+        {success && <p className="admin-success admin-message">{success}</p>}
+
+        {loading && <p className="admin-loading">Loading...</p>}
+
+        {/* DASHBOARD */}
+        {activeTab === 'Dashboard' && !loading && (
+          <div className="admin-stats-grid">
+            <div className="admin-stat-card">
+              <span>Total Products</span>
+              <h2>{products.length}</h2>
+            </div>
+
+            <div className="admin-stat-card">
+              <span>Gallery Images</span>
+              <h2>{gallery.length}</h2>
+            </div>
+
+            <div className="admin-stat-card">
+              <span>Total Enquiries</span>
+              <h2>{enquiries.length}</h2>
+            </div>
+
+            <div className="admin-stat-card">
+              <span>New Enquiries</span>
+              <h2>
+                {enquiries.filter((item) => item.status === 'New').length}
+              </h2>
+            </div>
+          </div>
+        )}
+
+        {/* PRODUCTS */}
+        {activeTab === 'Products' && (
+          <div className="admin-card">
+            <div className="admin-section-header">
+              <div>
+                <h2>Products Management</h2>
+                <p>Total Products: {products.length}</p>
               </div>
 
               <button
-                onClick={handleLogout}
-                style={{
-                  padding: '8px 16px',
-                  background: '#252525',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '5px',
-                  cursor: 'pointer',
-                  fontWeight: '600'
+                className="admin-primary-btn"
+                onClick={() => {
+                  if (showProductForm) {
+                    resetProductForm()
+                  } else {
+                    resetProductForm()
+                    setShowProductForm(true)
+                  }
                 }}
               >
-                Logout
+                {showProductForm ? 'Cancel' : '+ Add Product'}
               </button>
             </div>
 
-            {/* Dashboard Tabs */}
-            <div
-              style={{
-                display: 'flex',
-                gap: '12px',
-                flexWrap: 'wrap',
-                marginBottom: '28px'
-              }}
-            >
-              <button
-                onClick={() => setActiveTab('enquiries')}
-                style={{
-                  padding: '10px 20px',
-                  background:
-                    activeTab === 'enquiries' ? '#b66a32' : '#fff',
-                  color:
-                    activeTab === 'enquiries' ? '#fff' : '#252525',
-                  border: '1px solid #b66a32',
-                  borderRadius: '6px',
-                  fontWeight: '600',
-                  cursor: 'pointer'
-                }}
+            {showProductForm && (
+              <form
+                className="admin-edit-form"
+                onSubmit={handleProductSubmit}
               >
-                Customer Enquiries ({enquiries.length})
-              </button>
+                <h3>
+                  {editingProductId ? 'Edit Product' : 'Add New Product'}
+                </h3>
 
-              <button
-                onClick={() => setActiveTab('products')}
-                style={{
-                  padding: '10px 20px',
-                  background:
-                    activeTab === 'products' ? '#b66a32' : '#fff',
-                  color:
-                    activeTab === 'products' ? '#fff' : '#252525',
-                  border: '1px solid #b66a32',
-                  borderRadius: '6px',
-                  fontWeight: '600',
-                  cursor: 'pointer'
-                }}
-              >
-                Product Manager ({products.length})
-              </button>
-            </div>
-
-            {/* Customer Enquiries */}
-            {activeTab === 'enquiries' && (
-              <div>
-                {enquiries.length === 0 ? (
-                  <p>No enquiries received yet.</p>
-                ) : (
-                  <div style={{ display: 'grid', gap: '18px' }}>
-                    {enquiries.map((item) => (
-                      <div
-                        key={item.id}
-                        style={{
-                          background: '#fff',
-                          padding: '24px',
-                          borderRadius: '8px',
-                          border: '1px solid #dfd9ce',
-                          borderLeft: '4px solid #b66a32'
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            flexWrap: 'wrap',
-                            gap: '10px',
-                            marginBottom: '10px'
-                          }}
-                        >
-                          <h3>
-                            {item.name}{' '}
-                            {item.company && `(${item.company})`}
-                          </h3>
-
-                          <span
-                            style={{
-                              background:
-                                item.status === 'New'
-                                  ? '#fdecea'
-                                  : item.status === 'Quoted'
-                                    ? '#fff4e5'
-                                    : '#e7f6ec',
-                              color:
-                                item.status === 'New'
-                                  ? '#a6261c'
-                                  : item.status === 'Quoted'
-                                    ? '#b66a32'
-                                    : '#1e6b38',
-                              padding: '4px 12px',
-                              borderRadius: '20px',
-                              fontSize: '13px',
-                              fontWeight: '700'
-                            }}
-                          >
-                            {item.status}
-                          </span>
-                        </div>
-
-                        <p>Product: {item.product}</p>
-                        <p>Type: {item.customerType}</p>
-                        <p>Phone: {item.phone}</p>
-                        <p>Email: {item.email || 'N/A'}</p>
-                        <p>Details: {item.message}</p>
-
-                        <div
-                          style={{
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            gap: '10px',
-                            marginTop: '14px'
-                          }}
-                        >
-                          <a
-                            href={getWhatsAppLink(item)}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{
-                              padding: '8px 14px',
-                              background: '#25D366',
-                              color: '#fff',
-                              borderRadius: '4px',
-                              textDecoration: 'none',
-                              fontSize: '14px',
-                              fontWeight: '600'
-                            }}
-                          >
-                            Reply on WhatsApp
-                          </a>
-
-                          {item.email && (
-                            <a
-                              href={getMailLink(item)}
-                              style={{
-                                padding: '8px 14px',
-                                background: '#b66a32',
-                                color: '#fff',
-                                borderRadius: '4px',
-                                textDecoration: 'none',
-                                fontSize: '14px',
-                                fontWeight: '600'
-                              }}
-                            >
-                              Reply via Email
-                            </a>
-                          )}
-
-                          <select
-                            value={item.status || 'New'}
-                            onChange={(e) =>
-                              updateStatus(item.id, e.target.value)
-                            }
-                            style={{
-                              padding: '7px 10px',
-                              borderRadius: '4px',
-                              border: '1px solid #ccc',
-                              fontSize: '14px'
-                            }}
-                          >
-                            <option value="New">New</option>
-                            <option value="Quoted">Quoted</option>
-                            <option value="Closed">Closed</option>
-                          </select>
-
-                          <button
-                            onClick={() => handleDeleteEnquiry(item.id)}
-                            style={{
-                              padding: '8px 14px',
-                              background: '#c0392b',
-                              color: '#fff',
-                              border: 'none',
-                              borderRadius: '4px',
-                              cursor: 'pointer',
-                              fontSize: '14px'
-                            }}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Product Manager */}
-            {activeTab === 'products' && (
-              <div>
-                <form
-                  onSubmit={handleAddProduct}
-                  style={{
-                    background: '#fff',
-                    padding: '24px',
-                    borderRadius: '8px',
-                    border: '1px solid #dfd9ce',
-                    marginBottom: '28px'
-                  }}
-                >
-                  <h2 style={{ marginBottom: '16px' }}>
-                    Launch / Add New Product
-                  </h2>
-
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns:
-                        'repeat(auto-fit, minmax(240px, 1fr))',
-                      gap: '14px',
-                      marginBottom: '14px'
-                    }}
-                  >
-                    <input
-                      type="text"
-                      placeholder="Product Name * (e.g., Magnetic Conveyor)"
-                      value={prodName}
-                      onChange={(e) => setProdName(e.target.value)}
-                      style={{
-                        padding: '10px',
-                        borderRadius: '5px',
-                        border: '1px solid #ccc'
-                      }}
-                      required
-                    />
-
-                    <select
-                      value={prodCategory}
-                      onChange={(e) => setProdCategory(e.target.value)}
-                      style={{
-                        padding: '10px',
-                        borderRadius: '5px',
-                        border: '1px solid #ccc'
-                      }}
-                    >
-                      <option value="Conveyor Systems">Conveyor Systems</option>
-                      <option value="Packaging Machinery">Packaging Machinery</option>
-                      <option value="Material Handling">Material Handling</option>
-                      <option value="Robot Solutions">Robot Solutions</option>
-                    </select>
-                  </div>
-
-                  <textarea
-                    placeholder="Short Product Description *"
-                    value={prodDesc}
-                    onChange={(e) => setProdDesc(e.target.value)}
-                    rows="3"
-                    style={{
-                      width: '100%',
-                      padding: '10px',
-                      borderRadius: '5px',
-                      border: '1px solid #ccc',
-                      marginBottom: '14px'
-                    }}
+                <div className="admin-form-group">
+                  <label>Product Name</label>
+                  <input
+                    value={productForm.name}
+                    onChange={(e) =>
+                      setProductForm({
+                        ...productForm,
+                        name: e.target.value,
+                      })
+                    }
                     required
                   />
+                </div>
 
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns:
-                        'repeat(auto-fit, minmax(240px, 1fr))',
-                      gap: '14px',
-                      marginBottom: '16px'
-                    }}
-                  >
-                    <div>
-                      <label>Upload Product Image</label>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) =>
-                          setProdImageFile(e.target.files[0] || null)
-                        }
-                        style={{ fontSize: '13px', display: 'block', marginTop: '8px' }}
-                      />
-                    </div>
+                <div className="admin-form-group">
+                  <label>Slug</label>
+                  <input
+                    value={productForm.slug}
+                    onChange={(e) =>
+                      setProductForm({
+                        ...productForm,
+                        slug: e.target.value,
+                      })
+                    }
+                    required
+                  />
+                </div>
 
-                    <div>
-                      <label>Or Paste Image URL / Path</label>
-                      <input
-                        type="text"
-                        placeholder="/images/new-conveyor.jpg"
-                        value={prodImageUrl}
-                        onChange={(e) => setProdImageUrl(e.target.value)}
-                        style={{
-                          width: '100%',
-                          padding: '9px',
-                          borderRadius: '5px',
-                          border: '1px solid #ccc',
-                          marginTop: '8px'
-                        }}
-                      />
-                    </div>
-                  </div>
+                <div className="admin-form-group">
+                  <label>Short Description</label>
+                  <textarea
+                    rows="3"
+                    value={productForm.short_desc}
+                    onChange={(e) =>
+                      setProductForm({
+                        ...productForm,
+                        short_desc: e.target.value,
+                      })
+                    }
+                    required
+                  />
+                </div>
 
+                <div className="admin-form-group">
+                  <label>Overview</label>
+                  <textarea
+                    rows="5"
+                    value={productForm.overview}
+                    onChange={(e) =>
+                      setProductForm({
+                        ...productForm,
+                        overview: e.target.value,
+                      })
+                    }
+                    required
+                  />
+                </div>
+
+                <div className="admin-form-group">
+                  <label>Features (JSON Array)</label>
+                  <textarea
+                    rows="5"
+                    value={productForm.features}
+                    onChange={(e) =>
+                      setProductForm({
+                        ...productForm,
+                        features: e.target.value,
+                      })
+                    }
+                    placeholder='["Feature 1", "Feature 2"]'
+                  />
+                </div>
+
+                <div className="admin-form-group">
+                  <label>Specifications (JSON Object)</label>
+                  <textarea
+                    rows="5"
+                    value={productForm.specs}
+                    onChange={(e) =>
+                      setProductForm({
+                        ...productForm,
+                        specs: e.target.value,
+                      })
+                    }
+                    placeholder='{"Capacity": "500 kg"}'
+                  />
+                </div>
+
+                <div className="admin-form-group">
+                  <label>Product Image</label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) =>
+                      setProductForm({
+                        ...productForm,
+                        image: e.target.files[0] || null,
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="admin-form-group">
+                  <label className="admin-checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={productForm.is_active}
+                      onChange={(e) =>
+                        setProductForm({
+                          ...productForm,
+                          is_active: e.target.checked,
+                        })
+                      }
+                    />
+                    Active Product
+                  </label>
+                </div>
+
+                <div className="admin-form-actions">
                   <button
                     type="submit"
-                    disabled={savingProduct}
-                    style={{
-                      padding: '11px 22px',
-                      background: '#b66a32',
-                      color: '#fff',
-                      border: 'none',
-                      borderRadius: '5px',
-                      fontWeight: '600',
-                      cursor: 'pointer'
-                    }}
+                    className="admin-primary-btn"
+                    disabled={loading}
                   >
-                    {savingProduct ? 'Saving Product...' : '+ Add New Product'}
+                    {loading
+                      ? 'Saving...'
+                      : editingProductId
+                        ? 'Update Product'
+                        : 'Save Product'}
                   </button>
-                </form>
 
-                {/* Product List */}
-                <h2 style={{ marginBottom: '14px' }}>
-                  New Launched Products ({products.length})
-                </h2>
+                  <button
+                    type="button"
+                    className="admin-secondary-btn"
+                    onClick={resetProductForm}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
 
-                {products.length === 0 ? (
-                  <p>No custom products added from Admin yet.</p>
-                ) : (
-                  <div style={{ display: 'grid', gap: '14px' }}>
-                    {products.map((item) => (
-                      <div
-                        key={item.id}
-                        style={{
-                          background: '#fff',
-                          padding: '18px',
-                          borderRadius: '8px',
-                          border: '1px solid #dfd9ce',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          flexWrap: 'wrap',
-                          gap: '14px'
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '14px'
-                          }}
-                        >
-                          <img
-                            src={item.image}
-                            alt={item.name}
-                            style={{
-                              width: '70px',
-                              height: '55px',
-                              objectFit: 'cover',
-                              borderRadius: '6px',
-                              background: '#f5f5f5'
-                            }}
-                          />
+            {!loading && (
+              <div className="admin-table-wrapper">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Image</th>
+                      <th>Name</th>
+                      <th>Slug</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
 
-                          <div>
-                            <h3 style={{ margin: '0 0 4px' }}>
-                              {item.name}
-                            </h3>
+                  <tbody>
+                    {products.map((product) => (
+                      <tr key={product.id}>
+                        <td>
+                          {product.image ? (
+                            <img
+                              className="admin-thumbnail"
+                              src={getImageUrl(product.image)}
+                              alt={product.name}
+                            />
+                          ) : (
+                            'No image'
+                          )}
+                        </td>
 
-                            <p style={{ fontSize: '13px', color: '#666' }}>
-                              {item.category} •{' '}
-                              {item.isActive
-                                ? 'Visible on Website'
-                                : 'Hidden'}
-                            </p>
-                          </div>
-                        </div>
+                        <td>{product.name}</td>
+                        <td>{product.slug}</td>
 
-                        <div style={{ display: 'flex', gap: '10px' }}>
-                          <button
-                            onClick={() => toggleProductActive(item)}
-                            style={{
-                              padding: '7px 12px',
-                              background: item.isActive ? '#e7f6ec' : '#fff4e5',
-                              color: item.isActive ? '#1e6b38' : '#b66a32',
-                              border: '1px solid currentColor',
-                              borderRadius: '4px',
-                              cursor: 'pointer',
-                              fontSize: '13px',
-                              fontWeight: '600'
-                            }}
+                        <td>
+                          <span
+                            className={
+                              product.is_active
+                                ? 'admin-status active-status'
+                                : 'admin-status inactive-status'
+                            }
                           >
-                            {item.isActive
-                              ? 'Active (Click to Hide)'
-                              : 'Hidden (Click to Show)'}
+                            {product.is_active ? 'Active' : 'Inactive'}
+                          </span>
+                        </td>
+
+                        <td>
+                          <button
+                            className="admin-action-btn edit-btn"
+                            onClick={() => handleEditProduct(product)}
+                          >
+                            Edit
                           </button>
 
                           <button
-                            onClick={() => handleDeleteProduct(item.id)}
-                            style={{
-                              padding: '7px 12px',
-                              background: '#c0392b',
-                              color: '#fff',
-                              border: 'none',
-                              borderRadius: '4px',
-                              cursor: 'pointer',
-                              fontSize: '13px'
-                            }}
+                            className="admin-action-btn delete-btn"
+                            onClick={() => handleDeleteProduct(product.id)}
                           >
                             Delete
                           </button>
-                        </div>
-                      </div>
+                        </td>
+                      </tr>
                     ))}
-                  </div>
+                  </tbody>
+                </table>
+
+                {products.length === 0 && (
+                  <p className="admin-empty">No products found.</p>
                 )}
               </div>
             )}
           </div>
         )}
-      </main>
-    </>
+
+        {/* GALLERY */}
+        {activeTab === 'Gallery' && (
+          <div className="admin-card">
+            <div className="admin-section-header">
+              <div>
+                <h2>Gallery Management</h2>
+                <p>Total Images: {gallery.length}</p>
+              </div>
+
+              <button
+                className="admin-primary-btn"
+                onClick={() => {
+                  setShowGalleryForm(!showGalleryForm)
+                  setGalleryForm(emptyGallery)
+                }}
+              >
+                {showGalleryForm ? 'Cancel' : '+ Upload Image'}
+              </button>
+            </div>
+
+            {showGalleryForm && (
+              <form
+                className="admin-edit-form"
+                onSubmit={handleGallerySubmit}
+              >
+                <h3>Upload Gallery Image</h3>
+
+                <div className="admin-form-group">
+                  <label>Image Title</label>
+                  <input
+                    value={galleryForm.title}
+                    onChange={(e) =>
+                      setGalleryForm({
+                        ...galleryForm,
+                        title: e.target.value,
+                      })
+                    }
+                    required
+                  />
+                </div>
+
+                <div className="admin-form-group">
+                  <label>Description</label>
+                  <textarea
+                    rows="3"
+                    value={galleryForm.description}
+                    onChange={(e) =>
+                      setGalleryForm({
+                        ...galleryForm,
+                        description: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="admin-form-group">
+                  <label>Select Image</label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) =>
+                      setGalleryForm({
+                        ...galleryForm,
+                        image: e.target.files[0] || null,
+                      })
+                    }
+                    required
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="admin-primary-btn"
+                  disabled={loading}
+                >
+                  Upload Image
+                </button>
+              </form>
+            )}
+
+            {!loading && (
+              <div className="admin-gallery-grid">
+                {gallery.map((item) => (
+                  <div className="admin-gallery-item" key={item.id}>
+                    <img
+                      src={getImageUrl(item.image)}
+                      alt={item.title}
+                    />
+
+                    <div className="admin-gallery-info">
+                      <h3>{item.title}</h3>
+                      <p>{item.description}</p>
+
+                      <button
+                        className="admin-action-btn delete-btn"
+                        onClick={() => handleDeleteGallery(item.id)}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                {gallery.length === 0 && (
+                  <p className="admin-empty">No gallery images found.</p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ENQUIRIES */}
+        {activeTab === 'Enquiries' && (
+          <div className="admin-card">
+            <div className="admin-section-header">
+              <div>
+                <h2>Customer Enquiries</h2>
+                <p>
+                  Showing {filteredEnquiries.length} of {enquiries.length} enquiries
+                </p>
+              </div>
+            </div>
+
+            {/* SOURCE FILTER BUTTONS */}
+            <div className="admin-tabs enquiry-filter-tabs">
+              {['All', 'Contact Form', 'Website Popup'].map((filter) => (
+                <button
+                  key={filter}
+                  type="button"
+                  className={enquiryFilter === filter ? 'active' : ''}
+                  onClick={() => setEnquiryFilter(filter)}
+                >
+                  {filter}
+                  {' '}
+                  ({filter === 'All'
+                    ? enquiries.length
+                    : filter === 'Website Popup'
+                      ? enquiries.filter(
+                          (item) => item.customer_type === 'Website Popup'
+                        ).length
+                      : enquiries.filter(
+                          (item) => item.customer_type !== 'Website Popup'
+                        ).length})
+                </button>
+              ))}
+            </div>
+
+            {!loading && (
+              <div className="admin-table-wrapper">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Source</th>
+                      <th>Name</th>
+                      <th>Company</th>
+                      <th>Phone</th>
+                      <th>Email</th>
+                      <th>Product</th>
+                      <th>Message</th>
+                      <th>Date</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {filteredEnquiries.map((item) => (
+                      <tr key={item.id}>
+                        <td>
+                          <span className="admin-status">
+                            {item.customer_type === 'Website Popup'
+                              ? 'Website Popup'
+                              : 'Contact Form'}
+                          </span>
+                        </td>
+
+                        <td>{item.name}</td>
+                        <td>{item.company || '-'}</td>
+                        <td>{item.phone}</td>
+                        <td>{item.email}</td>
+                        <td>{item.product || '-'}</td>
+                        <td className="admin-message-cell">
+                          {item.message}
+                        </td>
+                        <td>
+                          {item.created_at
+                            ? new Date(item.created_at).toLocaleDateString()
+                            : '-'}
+                        </td>
+                        <td>
+                          <select
+                            className="admin-status-select"
+                            value={item.status}
+                            onChange={(e) =>
+                              handleEnquiryStatus(item.id, e.target.value)
+                            }
+                          >
+                            <option value="New">New</option>
+                            <option value="Quoted">Quoted</option>
+                            <option value="Closed">Closed</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                {filteredEnquiries.length === 0 && (
+                  <p className="admin-empty">
+                    No enquiries found in this category.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 
